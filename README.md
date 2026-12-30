@@ -1,7 +1,11 @@
 # civic-reels
-Makes one civic sense video a day from vetted scripts in `facts.json`.
+Makes civic sense videos from vetted scripts in `facts.json`. Every video needs approval before posting.
 
 Secrets (Settings > Secrets and variables > Actions): `GEMINI_API_KEY`, `PIXABAY_API_KEY`, `BUFFER_API_KEY`.
-Posting is OFF until the repository variable `PUBLISH` is set to `true`.
-Test: Actions > daily-reel > Run workflow, then download the `video` artifact.
-To pause: set `PUBLISH` to `false`, or disable the workflow.
+
+1. **Make:** Actions > daily-reel > Run workflow. The video is saved as a draft under Releases. Nothing is posted.
+2. **Watch:** open the draft under Releases, or download the `video` artifact from the run.
+3. **Approve:** Actions > post-approved-video > Run workflow, and type the topic id (for example `train-litter`).
+
+To reject a video, leave the draft alone. To make it again, delete the draft.
+To pause, disable the daily-reel workflow.

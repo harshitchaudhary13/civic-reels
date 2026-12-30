@@ -1,27 +1,37 @@
-"""Daily civic reel: vetted script -> Gemini voice -> Pixabay clips -> FFmpeg -> Buffer.
+"""Civic reels, in two separate steps:
+  python pipeline.py make          makes the next video and saves it as a private draft. Never posts.
+  python pipeline.py post <topic>  posts one video that a person has watched and approved.
 Nothing is written by AI at night: every spoken line comes from facts.json."""
-import base64, json, os, pathlib, subprocess, textwrap, time
+import base64, json, os, pathlib, subprocess, sys, textwrap
 import requests
 
 ROOT = pathlib.Path(__file__).parent
 OUT = ROOT / "out"
-STATE = ROOT / "posted.json"
 FONT = os.getenv("FONT", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
-PUBLISH = os.getenv("PUBLISH", "false") == "true"
 
 
 def run(*cmd):
     return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
 
 
+def releases():
+    """Every video made so far: {topic id: True while still a draft (not approved)}."""
+    rows = json.loads(run("gh", "release", "list", "--limit", "1000", "--json", "tagName,isDraft"))
+    return {r["tagName"].removeprefix("video-"): r["isDraft"] for r in rows
+            if r["tagName"].startswith("video-")}
+
+
+def load_facts():
+    return json.loads((ROOT / "facts.json").read_text())
+
+
 def next_topic():
-    facts = json.loads((ROOT / "facts.json").read_text())
-    done = json.loads(STATE.read_text()) if STATE.exists() else []
-    for f in facts:
-        if f["id"] not in done:
+    made = releases()
+    for f in load_facts():
+        if f["id"] not in made:
             if not f.get("source", "").startswith("https://"):
-                raise SystemExit(f"{f['id']}: no source, not posting")
-            return f, done
+                raise SystemExit(f"{f['id']}: no source, not making a video")
+            return f
     raise SystemExit("Fact bank is empty. Add new topics to facts.json.")
 
 
@@ -98,13 +108,6 @@ def render(topic, paths):
     return video
 
 
-def host(video):
-    """Puts the video at a public URL (a GitHub release asset) for Buffer to fetch."""
-    tag = f"v-{int(time.time())}"
-    run("gh", "release", "create", tag, str(video), "--title", tag, "--notes", "daily video")
-    return f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/{video.name}"
-
-
 def buffer(query, variables=None):
     r = requests.post("https://api.buffer.com", json={"query": query, "variables": variables or {}},
                       headers={"Authorization": f"Bearer {os.environ['BUFFER_API_KEY']}"}, timeout=120)
@@ -115,15 +118,19 @@ def buffer(query, variables=None):
     return data["data"]
 
 
-def publish(topic, url):
+def targets():
     org = buffer("query { account { organizations { id } } }")["account"]["organizations"][0]["id"]
     channels = buffer("query($i: ChannelsInput!) { channels(input: $i) { id service } }",
                       {"i": {"organizationId": org}})["channels"]
-    targets = [c for c in channels if c["service"] in ("instagram", "youtube")]
-    if not targets:
-        raise RuntimeError("No Instagram or YouTube channel connected in Buffer")
+    found = [c for c in channels if c["service"] in ("instagram", "youtube")]
+    if not found:
+        raise SystemExit("No Instagram or YouTube channel connected in Buffer")
+    return found
+
+
+def publish(topic, url, channels):
     text = topic["lines"][-1] + "\n\nSource: " + topic["source"] + "\nAI voice. #civicsense"
-    for c in targets:
+    for c in channels:
         meta = ({"instagram": {"type": "reel", "shouldShareToFeed": True}} if c["service"] == "instagram"
                 else {"youtube": {"title": topic["title"], "categoryId": "22"}})
         res = buffer(
@@ -136,19 +143,35 @@ def publish(topic, url):
         print("Queued on", c["service"])
 
 
-def main():
+def make():
     OUT.mkdir(exist_ok=True)
-    topic, done = next_topic()
+    topic = next_topic()
     voice(topic["lines"])
     video = render(topic, clips(topic["query"], 4))
-    if not PUBLISH:
-        print("Test run: video made, nothing posted:", video.name)
-        return
-    url = host(video)
-    # Recorded before posting, so a half-failed run never posts the same topic twice.
-    STATE.write_text(json.dumps(done + [topic["id"]], indent=1))
-    publish(topic, url)
+    run("gh", "release", "create", f"video-{topic['id']}", str(video), "--draft",
+        "--title", topic["title"], "--notes", "Waiting for approval. Not posted.")
+    print("Video made, waiting for approval, nothing posted:", topic["id"])
+
+
+def post(topic_id):
+    topic = next((f for f in load_facts() if f["id"] == topic_id), None)
+    status = releases().get(topic_id)
+    if topic is None or status is None:
+        raise SystemExit(f"No video found for '{topic_id}', nothing posted")
+    if status is False:
+        raise SystemExit(f"'{topic_id}' was already approved once, not posting it again")
+    channels = targets()  # checked first, so a missing account leaves the draft untouched
+    # Buffer needs a public link. Publishing the draft also marks it as used, so no double posts.
+    tag = f"video-{topic_id}"
+    run("gh", "release", "edit", tag, "--draft=false", "--notes", "Approved for posting.")
+    repo = os.environ["GITHUB_REPOSITORY"]
+    publish(topic, f"https://github.com/{repo}/releases/download/{tag}/{topic_id}.mp4", channels)
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["make"]:
+        make()
+    elif len(sys.argv) == 3 and sys.argv[1] == "post":
+        post(sys.argv[2])
+    else:
+        raise SystemExit("Use: pipeline.py make | pipeline.py post <topic>")
