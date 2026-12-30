@@ -1,5 +1,5 @@
 name: post-approved-video
-# Started by hand only, after the video has been watched and approved. Never add a schedule here.
+# Started by hand for the first video, after the owner approves it. That turns on daily posting.
 on:
   workflow_dispatch:
     inputs:

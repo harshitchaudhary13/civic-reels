@@ -1,6 +1,7 @@
-"""Civic reels, in two separate steps:
-  python pipeline.py make          makes the next video and saves it as a private draft. Never posts.
-  python pipeline.py post <topic>  posts one video that a person has watched and approved.
+"""Civic reels:
+  python pipeline.py daily         makes the next video, and posts it only if the owner has
+                                   already approved a first video. Before that it stays a draft.
+  python pipeline.py post <topic>  posts one approved video. The first use turns on daily posting.
 Nothing is written by AI at night: every spoken line comes from facts.json."""
 import base64, json, os, pathlib, subprocess, sys, textwrap
 import requests
@@ -149,8 +150,18 @@ def make():
     voice(topic["lines"])
     video = render(topic, clips(topic["query"], 4))
     run("gh", "release", "create", f"video-{topic['id']}", str(video), "--draft",
-        "--title", topic["title"], "--notes", "Waiting for approval. Not posted.")
-    print("Video made, waiting for approval, nothing posted:", topic["id"])
+        "--title", topic["title"], "--notes", "Not posted.")
+    print("Video made and saved as a draft:", topic["id"])
+    return topic["id"]
+
+
+def daily():
+    first_approved = False in releases().values()  # a non-draft release is an approved video
+    topic_id = make()
+    if first_approved:
+        post(topic_id)
+    else:
+        print("The first video is not approved yet, so nothing was posted.")
 
 
 def post(topic_id):
@@ -159,19 +170,19 @@ def post(topic_id):
     if topic is None or status is None:
         raise SystemExit(f"No video found for '{topic_id}', nothing posted")
     if status is False:
-        raise SystemExit(f"'{topic_id}' was already approved once, not posting it again")
+        raise SystemExit(f"'{topic_id}' was already sent for posting, not posting it again")
     channels = targets()  # checked first, so a missing account leaves the draft untouched
     # Buffer needs a public link. Publishing the draft also marks it as used, so no double posts.
     tag = f"video-{topic_id}"
-    run("gh", "release", "edit", tag, "--draft=false", "--notes", "Approved for posting.")
+    run("gh", "release", "edit", tag, "--draft=false", "--notes", "Sent for posting.")
     repo = os.environ["GITHUB_REPOSITORY"]
     publish(topic, f"https://github.com/{repo}/releases/download/{tag}/{topic_id}.mp4", channels)
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["make"]:
-        make()
+    if sys.argv[1:] == ["daily"]:
+        daily()
     elif len(sys.argv) == 3 and sys.argv[1] == "post":
         post(sys.argv[2])
     else:
-        raise SystemExit("Use: pipeline.py make | pipeline.py post <topic>")
+        raise SystemExit("Use: pipeline.py daily | pipeline.py post <topic>")
