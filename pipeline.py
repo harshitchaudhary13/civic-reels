@@ -1,4 +1,4 @@
-"""Daily civic reel: vetted script -> Gemini voice -> Pexels clips -> FFmpeg -> Buffer.
+"""Daily civic reel: vetted script -> Gemini voice -> Pixabay clips -> FFmpeg -> Buffer.
 Nothing is written by AI at night: every spoken line comes from facts.json."""
 import base64, json, os, pathlib, subprocess, textwrap, time
 import requests
@@ -44,19 +44,23 @@ def voice(lines):
 
 
 def clips(query, n):
-    r = requests.get("https://api.pexels.com/videos/search",
-                     headers={"Authorization": os.environ["PEXELS_API_KEY"]},
-                     params={"query": query, "orientation": "portrait", "per_page": n}, timeout=60)
-    r.raise_for_status()
+    r = requests.get("https://pixabay.com/api/videos/",
+                     params={"key": os.environ["PIXABAY_API_KEY"], "q": query,
+                             "safesearch": "true", "per_page": max(n, 3)}, timeout=60)
+    if not r.ok:  # not raise_for_status(): its message would include the key in the URL
+        raise SystemExit(f"Pixabay error {r.status_code}, not posting")
     paths = []
-    for i, v in enumerate(r.json()["videos"]):
-        files = [f for f in v["video_files"] if f["file_type"] == "video/mp4" and f.get("height")]
-        best = min(files, key=lambda f: abs(f["height"] - 1920))
+    for i, v in enumerate(r.json()["hits"][:n]):
+        # Videos are mostly landscape and get centre-cropped, so take the largest useful size.
+        sizes = v["videos"]
+        best = next(sizes[k] for k in ("large", "medium", "small") if sizes.get(k, {}).get("url"))
         p = OUT / f"clip{i}.mp4"
-        p.write_bytes(requests.get(best["link"], timeout=180).content)
+        d = requests.get(best["url"], timeout=300)
+        d.raise_for_status()
+        p.write_bytes(d.content)
         paths.append(p)
     if not paths:
-        raise SystemExit(f"No Pexels clips for '{query}', not posting")
+        raise SystemExit(f"No Pixabay clips for '{query}', not posting")
     return paths
 
 
