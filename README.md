@@ -11,3 +11,5 @@ After that, turn on the `schedule` in `.github/workflows/daily.yml`: one video a
 
 To make a video again, delete its draft.
 To pause, disable the daily-reel workflow.
+
+Every line in `facts.json` has a clip chosen by eye (`clips`, Pixabay ids). To find options, run the `scout-clips` workflow.

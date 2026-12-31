@@ -32,6 +32,8 @@ def next_topic():
         if f["id"] not in made:
             if not f.get("source", "").startswith("https://"):
                 raise SystemExit(f"{f['id']}: no source, not making a video")
+            if len(f.get("clips", [])) != len(f["lines"]):
+                raise SystemExit(f"{f['id']}: needs one chosen clip per line, not making a video")
             return f
     raise SystemExit("Fact bank is empty. Add new topics to facts.json.")
 
@@ -54,46 +56,47 @@ def voice(lines):
     (OUT / "voice.wav").write_bytes(base64.b64decode(audio[-1]))
 
 
-def clips(query, n):
-    r = requests.get("https://pixabay.com/api/videos/",
-                     params={"key": os.environ["PIXABAY_API_KEY"], "q": query,
-                             "safesearch": "true", "per_page": max(n, 3)}, timeout=60)
-    if not r.ok:  # not raise_for_status(): its message would include the key in the URL
-        raise SystemExit(f"Pixabay error {r.status_code}, not posting")
-    paths = []
-    for i, v in enumerate(r.json()["hits"][:n]):
-        # Videos are mostly landscape and get centre-cropped, so take the largest useful size.
-        sizes = v["videos"]
+def clips(ids):
+    """Downloads the clips chosen by eye in facts.json, one per line. Never searches for others."""
+    got = {}
+    for i in dict.fromkeys(ids):
+        r = requests.get("https://pixabay.com/api/videos/",
+                         params={"key": os.environ["PIXABAY_API_KEY"], "id": i}, timeout=60)
+        hits = r.json()["hits"] if r.ok else []  # not raise_for_status(): it would print the key
+        if not hits:
+            print(f"Clip {i} is not available ({r.status_code}), using another chosen clip")
+            continue
+        sizes = hits[0]["videos"]
         best = next(sizes[k] for k in ("large", "medium", "small") if sizes.get(k, {}).get("url"))
-        p = OUT / f"clip{i}.mp4"
         d = requests.get(best["url"], timeout=300)
         d.raise_for_status()
-        p.write_bytes(d.content)
-        paths.append(p)
-    if not paths:
-        raise SystemExit(f"No Pixabay clips for '{query}', not posting")
-    return paths
+        got[i] = OUT / f"clip{i}.mp4"
+        got[i].write_bytes(d.content)
+    if not got:
+        raise SystemExit("None of the chosen clips are available, not making a video")
+    spare = list(got.values())
+    return [got.get(i, spare[n % len(spare)]) for n, i in enumerate(ids)]
 
 
 def render(topic, paths):
     audio = OUT / "voice.wav"
     total = float(run("ffprobe", "-v", "error", "-show_entries", "format=duration",
                       "-of", "csv=p=0", str(audio)))
-    each = total / len(paths)
+    # Each line gets its own clip and caption. Timing is estimated from the length of the line.
+    size = sum(len(l) for l in topic["lines"])
+    times = [total * len(l) / size for l in topic["lines"]]
     parts = []
     for i, p in enumerate(paths):
         part = OUT / f"part{i}.mp4"
-        run("ffmpeg", "-y", "-stream_loop", "-1", "-i", str(p), "-t", f"{each:.3f}", "-an",
+        run("ffmpeg", "-y", "-stream_loop", "-1", "-i", str(p), "-t", f"{times[i]:.3f}", "-an",
             "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", str(part))
         parts.append(part)
     (OUT / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in parts))
 
-    # Caption timing is estimated from the length of each line.
-    size = sum(len(l) for l in topic["lines"])
     start, draws = 0.0, []
     for i, line in enumerate(topic["lines"]):
-        end = start + total * len(line) / size
+        end = start + times[i]
         rows = textwrap.wrap(line, 24)
         for j, row in enumerate(rows):
             t = OUT / f"cap{i}_{j}.txt"
@@ -148,7 +151,7 @@ def make():
     OUT.mkdir(exist_ok=True)
     topic = next_topic()
     voice(topic["lines"])
-    video = render(topic, clips(topic["query"], 4))
+    video = render(topic, clips(topic["clips"]))
     run("gh", "release", "create", f"video-{topic['id']}", str(video), "--draft",
         "--title", topic["title"], "--notes", "Not posted.")
     print("Video made and saved as a draft:", topic["id"])
