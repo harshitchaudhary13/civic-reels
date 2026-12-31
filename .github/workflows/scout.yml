@@ -1,0 +1,25 @@
+name: scout-clips
+# Finds clip options to choose from. Makes no video and posts nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      queries:
+        description: "Searches separated by |"
+        required: true
+permissions:
+  contents: read
+jobs:
+  scout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install requests pillow
+      - run: python tools/scout.py "$QUERIES"
+        env:
+          QUERIES: ${{ inputs.queries }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scout
+          path: scout/
