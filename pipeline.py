@@ -185,7 +185,9 @@ def post(topic_id):
 if __name__ == "__main__":
     if sys.argv[1:] == ["daily"]:
         daily()
+    elif sys.argv[1:] == ["check"]:
+        print("Connected in Buffer:", ", ".join(sorted(c["service"] for c in targets())))
     elif len(sys.argv) == 3 and sys.argv[1] == "post":
         post(sys.argv[2])
     else:
-        raise SystemExit("Use: pipeline.py daily | pipeline.py post <topic>")
+        raise SystemExit("Use: pipeline.py daily | pipeline.py check | pipeline.py post <topic>")

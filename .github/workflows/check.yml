@@ -1,0 +1,16 @@
+name: check-buffer
+# Only reads which accounts are connected in Buffer. Posts nothing.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install requests
+      - run: python pipeline.py check
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
