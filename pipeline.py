@@ -10,7 +10,11 @@ from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).parent
 OUT = ROOT / "out"
 FPS = 30
-PLATFORMS = ("instagram",)  # add "youtube" to post there too
+PLATFORMS = ("instagram",)
+# The one Instagram username that reels may go to, as the owner named it. While this is empty,
+# nothing can be posted. Never put instamaster13 here: the owner does not want it used.
+INSTAGRAM_ACCOUNT = ""
+BLOCKED = "instamaster"
 
 
 def run(*cmd):
@@ -148,13 +152,22 @@ def buffer(query, variables=None):
     return data["data"]
 
 
+def handle(name):
+    return name.strip().lstrip("@").lower()
+
+
 def targets():
     org = buffer("query { account { organizations { id } } }")["account"]["organizations"][0]["id"]
-    channels = buffer("query($i: ChannelsInput!) { channels(input: $i) { id service } }",
+    channels = buffer("query($i: ChannelsInput!) { channels(input: $i) { id service name } }",
                       {"i": {"organizationId": org}})["channels"]
-    found = [c for c in channels if c["service"] in PLATFORMS]
+    wanted = handle(INSTAGRAM_ACCOUNT)
+    if not wanted:
+        raise SystemExit("The owner has not chosen an Instagram account yet, nothing posted")
+    if BLOCKED in wanted.replace("_", "").replace(".", ""):
+        raise SystemExit("This Instagram account is blocked by the owner, nothing posted")
+    found = [c for c in channels if c["service"] in PLATFORMS and handle(c["name"]) == wanted]
     if not found:
-        raise SystemExit("No Instagram account connected in Buffer")
+        raise SystemExit("The chosen Instagram account is not connected in Buffer, nothing posted")
     return found
 
 
