@@ -3,7 +3,7 @@
                                    already approved a first video. Before that it stays a draft.
   python pipeline.py post <topic>  posts one approved video. The first use turns on daily posting.
 Nothing is written by AI at night: every spoken line comes from facts.json."""
-import base64, json, math, os, pathlib, re, subprocess, sys
+import base64, itertools, json, math, os, pathlib, re, subprocess, sys
 import requests
 from playwright.sync_api import sync_playwright
 
@@ -58,35 +58,51 @@ def voice(lines):
     (OUT / "voice.wav").write_bytes(base64.b64decode(audio[-1]))
 
 
+def match_pauses(lines, pauses, begin, end):
+    """Picks which pauses in the voice are the gaps between lines. A pause at a comma must not be
+    mistaken for the end of a line, so every line has to fit a steady speaking speed and have
+    about as many pauses inside it as it has commas and full stops."""
+    def spoken_time(a, b):
+        return b - a - sum(q - p for p, q in pauses if p > a and q < b)
+    speed = spoken_time(begin, end) / sum(map(len, lines))
+    options = []
+    for gaps in itertools.combinations(pauses, len(lines) - 1):
+        starts = [begin] + [q for _, q in gaps]
+        ends = [p for p, _ in gaps] + [end]
+        cost = -sum(q - p for p, q in gaps)
+        for line, a, b in zip(lines, starts, ends):
+            inside = sum(p > a and q < b for p, q in pauses)
+            commas = len(re.findall(r"[,.?!]", line[:-1]))
+            time = max(spoken_time(a, b), 0.01)
+            cost += 6 * math.log(time / (len(line) * speed)) ** 2 + 0.25 * abs(inside - commas)
+        options.append((cost, list(zip(starts, ends))))
+    if not options:
+        raise SystemExit("Could not match the voice to the lines, not making a video")
+    return min(options)[1]
+
+
 def timings(lines, audio):
-    """Finds the real pauses in the voice, so each scene changes exactly between two lines.
-    Returns the video length, the scene changes, and when the voice starts and ends in each scene."""
+    """Returns the video length, the scene changes, and when the voice starts and ends in each scene."""
     total = float(run("ffprobe", "-v", "error", "-show_entries", "format=duration",
                       "-of", "csv=p=0", str(audio)))
     log = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(audio), "-af",
                           "silencedetect=n=-30dB:d=0.18", "-f", "null", "-"],
                          capture_output=True, text=True).stderr
-    starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", log)]
+    starts = [max(0.0, float(x)) for x in re.findall(r"silence_start: (-?[\d.]+)", log)]
     ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
-    pauses = list(zip(starts, ends + [total]))
-    size, done = sum(map(len, lines)), 0
-    cuts, spoken, begin = [0.0], [], 0.0
+    pauses = []
+    for p, q in zip(starts, ends + [total]):
+        if pauses and p - pauses[-1][1] < 0.12:  # one pause with a tiny click in it
+            pauses[-1] = (pauses[-1][0], q)
+        else:
+            pauses.append((p, q))
+    begin, end = 0.0, total
     if pauses and pauses[0][0] < 0.05:
-        begin = pauses[0][1]
-    for line in lines[:-1]:
-        done += len(line)
-        guess = total * done / size
-        # The pause between lines is close to the guess, and longer than a comma pause.
-        near = [p for p in pauses if p[0] > cuts[-1] + 0.5 and abs(sum(p) / 2 - guess) < 1.3]
-        if not near:
-            raise SystemExit("Could not match the voice to the lines, not making a video")
-        p = min(near, key=lambda p: abs(sum(p) / 2 - guess) - 1.5 * (p[1] - p[0]))
-        spoken.append((begin, p[0]))
-        cuts.append(p[1] - 0.12)
-        begin = p[1]
-    last = pauses[-1][0] if pauses and pauses[-1][1] > total - 0.05 and pauses[-1][0] > begin else total
-    spoken.append((begin, last))
-    return total, cuts, spoken
+        begin = pauses.pop(0)[1]
+    if pauses and pauses[-1][1] > total - 0.05:
+        end = pauses.pop()[0]
+    spoken = match_pauses(lines, pauses, begin, end)
+    return total, [0.0] + [a - 0.12 for a, _ in spoken[1:]], spoken
 
 
 def render(topic):
