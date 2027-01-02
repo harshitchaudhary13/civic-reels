@@ -1,7 +1,3 @@
-const MAN={shirt:'#e88a2e',dark:'#c46f1d',pants:'#3a4766'};
-const WOMAN={shirt:'#1f9a8a',dark:'#167568',pants:'#f0e6d6',long:true,kurta:true,skin:'#c48a5c'};
-const blinkAt=t=>t%2.3>2.18;
-
 function coachInside(t){
   let b=rect(0,0,1080,1920,'#dfe6df')+rect(0,0,1080,150,'#c4cec6');
   const wx=390,wy=380,ww=330,wh=400;
@@ -41,15 +37,8 @@ c=>{const t=c.t,a=pop(t,.05),m=cue(c,'phenkna'),sl=prog(t,m,.28),st=pop(t,cue(c,
       +(sl>0?line([[-140,-210],[-140+280*sl,-210+280*sl]],'#d3222a',34):'')+txt(0,232,'कचरा फेंकना',66,'#1d2733')+(st>0?g(0,300,rect(-170,-44,340,84,'#d3222a',16)+txt(0,20,'मना है',62,'#fff'),{s:st}):''),{s:a});
   b+=packet(190,1235,96,1.1)+g(330,1262,rect(-50,-20,90,40,'#bfe3f2',14)+rect(38,-11,22,22,'#2b7fc4',4),{r:-8})+g(800,1240,path('M-34 -36 h68 l-10 76 h-48z','#f3ede2')+rect(-38,-44,76,14,'#d6cbb8',5),{r:82})+packet(925,1262,70,.9);
   return b},
-// 3. The officer writes and hands over a fine of up to 500 rupees
-c=>{const t=c.t,p=cue(c,'paanch'),give=prog(t,p-.1,.5),big=pop(t,p+.15);
-  let b=platform(t);
-  const slip=`<g transform="translate(@)"><g transform="translate(42 -30) rotate(${mix(-20,4,give)})">`+rect(-52,-70,104,140,'#fffdf5',6,'stroke="#c9bfa9" stroke-width="3"')+txt(0,-30,'CHALLAN',21,'#c9242b')+line([[-34,-14],[34,-14]],'#9aa0a6',5)+line([[-34,6],[34,6]],'#9aa0a6',5)+line([[-34,26],[10,26]],'#9aa0a6',5)+circ(24,46,13,'none','stroke="#3d5fb0" stroke-width="4"')+'</g></g>';
-  b+=shadow(270,1262,150)+shadow(815,1262,150);
-  b+=g(270,1262,person({shirt:'#20242c',dark:'#15181e',pants:'#20242c',coat:true,tash:true,hand:mixp([90,-430],[205,-500],give),held:slip,hand2:[30,-400],blink:blinkAt(t+.7),mouth:'open',jaw:Math.abs(Math.sin(t*9))*.7}),{s:1.06});
-  b+=g(815,1262,person({...MAN,hand:mixp([60,-350],[120,-420],give),hand2:[-40,-340],mouth:'sad',brow:-12,blink:blinkAt(t),nod:mix(0,9,give)}),{s:1.06,sx:-1});
-  if(big>0)b+=g(540,262,rect(-330,-135,660,250,'#c9242b',40)+rect(-312,-117,624,214,'none',30,'stroke="#fff" stroke-width="6"')+txt(0,24,'₹500 TAK',112,'#fff')+txt(0,78,'FINE',46,'#ffd95a'),{s:big,r:-3});
-  return b},
+// 3. The officer hands over a challan: fine of up to 500 rupees
+c=>fineScene(c),
 // 4. Packet into the bag, then into an Indian dustbin (dry waste, blue)
 c=>{const t=c.t,cut=cue(c,'aur dustbin')-.05;
   if(t<cut){const k=prog(t,.15,cut*.62),q=Math.sin(Math.PI*k);

@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).parent
 OUT = ROOT / "out"
 FPS = 30
+PLATFORMS = ("instagram",)  # add "youtube" to post there too
 
 
 def run(*cmd):
@@ -135,9 +136,9 @@ def targets():
     org = buffer("query { account { organizations { id } } }")["account"]["organizations"][0]["id"]
     channels = buffer("query($i: ChannelsInput!) { channels(input: $i) { id service } }",
                       {"i": {"organizationId": org}})["channels"]
-    found = [c for c in channels if c["service"] in ("instagram", "youtube")]
+    found = [c for c in channels if c["service"] in PLATFORMS]
     if not found:
-        raise SystemExit("No Instagram or YouTube channel connected in Buffer")
+        raise SystemExit("No Instagram account connected in Buffer")
     return found
 
 
@@ -168,12 +169,13 @@ def make():
 
 
 def daily():
-    first_approved = False in releases().values()  # a non-draft release is an approved video
-    topic_id = make()
-    if first_approved:
-        post(topic_id)
-    else:
+    made = releases()
+    if False not in made.values():  # no posted video yet, so the owner has not approved a first one
+        make()
         print("The first video is not approved yet, so nothing was posted.")
+        return
+    waiting = [f["id"] for f in load_facts() if made.get(f["id"])]
+    post(waiting[0] if waiting else make())  # videos already made go out first, one a day
 
 
 def post(topic_id):
