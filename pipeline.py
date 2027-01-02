@@ -11,9 +11,9 @@ ROOT = pathlib.Path(__file__).parent
 OUT = ROOT / "out"
 FPS = 30
 PLATFORMS = ("instagram",)
-# The one Instagram username that reels may go to, as the owner named it. While this is empty,
+# The one Instagram username that reels may go to, as the owner named it. If this is empty,
 # nothing can be posted. Never put instamaster13 here: the owner does not want it used.
-INSTAGRAM_ACCOUNT = ""
+INSTAGRAM_ACCOUNT = "civic_seekho"
 BLOCKED = "instamaster"
 
 
