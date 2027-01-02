@@ -3,12 +3,13 @@
                                    already approved a first video. Before that it stays a draft.
   python pipeline.py post <topic>  posts one approved video. The first use turns on daily posting.
 Nothing is written by AI at night: every spoken line comes from facts.json."""
-import base64, json, os, pathlib, subprocess, sys, textwrap
+import base64, json, math, os, pathlib, re, subprocess, sys
 import requests
+from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).parent
 OUT = ROOT / "out"
-FONT = os.getenv("FONT", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+FPS = 30
 
 
 def run(*cmd):
@@ -32,8 +33,8 @@ def next_topic():
         if f["id"] not in made:
             if not f.get("source", "").startswith("https://"):
                 raise SystemExit(f"{f['id']}: no source, not making a video")
-            if len(f.get("clips", [])) != len(f["lines"]):
-                raise SystemExit(f"{f['id']}: needs one chosen clip per line, not making a video")
+            if not (ROOT / "scenes" / f"{f.get('scenes')}.js").exists():
+                raise SystemExit(f"{f['id']}: scenes are not drawn yet, not making a video")
             return f
     raise SystemExit("Fact bank is empty. Add new topics to facts.json.")
 
@@ -56,59 +57,67 @@ def voice(lines):
     (OUT / "voice.wav").write_bytes(base64.b64decode(audio[-1]))
 
 
-def clips(ids):
-    """Downloads the clips chosen by eye in facts.json, one per line. Never searches for others."""
-    got = {}
-    for i in dict.fromkeys(ids):
-        r = requests.get("https://pixabay.com/api/videos/",
-                         params={"key": os.environ["PIXABAY_API_KEY"], "id": i}, timeout=60)
-        hits = r.json()["hits"] if r.ok else []  # not raise_for_status(): it would print the key
-        if not hits:
-            print(f"Clip {i} is not available ({r.status_code}), using another chosen clip")
-            continue
-        sizes = hits[0]["videos"]
-        best = next(sizes[k] for k in ("large", "medium", "small") if sizes.get(k, {}).get("url"))
-        d = requests.get(best["url"], timeout=300)
-        d.raise_for_status()
-        got[i] = OUT / f"clip{i}.mp4"
-        got[i].write_bytes(d.content)
-    if not got:
-        raise SystemExit("None of the chosen clips are available, not making a video")
-    spare = list(got.values())
-    return [got.get(i, spare[n % len(spare)]) for n, i in enumerate(ids)]
-
-
-def render(topic, paths):
-    audio = OUT / "voice.wav"
+def timings(lines, audio):
+    """Finds the real pauses in the voice, so each scene changes exactly between two lines.
+    Returns the video length, the scene changes, and when the voice starts and ends in each scene."""
     total = float(run("ffprobe", "-v", "error", "-show_entries", "format=duration",
                       "-of", "csv=p=0", str(audio)))
-    # Each line gets its own clip and caption. Timing is estimated from the length of the line.
-    size = sum(len(l) for l in topic["lines"])
-    times = [total * len(l) / size for l in topic["lines"]]
-    parts = []
-    for i, p in enumerate(paths):
-        part = OUT / f"part{i}.mp4"
-        run("ffmpeg", "-y", "-stream_loop", "-1", "-i", str(p), "-t", f"{times[i]:.3f}", "-an",
-            "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(part))
-        parts.append(part)
-    (OUT / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in parts))
+    log = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(audio), "-af",
+                          "silencedetect=n=-30dB:d=0.18", "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", log)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
+    pauses = list(zip(starts, ends + [total]))
+    size, done = sum(map(len, lines)), 0
+    cuts, spoken, begin = [0.0], [], 0.0
+    if pauses and pauses[0][0] < 0.05:
+        begin = pauses[0][1]
+    for line in lines[:-1]:
+        done += len(line)
+        guess = total * done / size
+        # The pause between lines is close to the guess, and longer than a comma pause.
+        near = [p for p in pauses if p[0] > cuts[-1] + 0.5 and abs(sum(p) / 2 - guess) < 1.3]
+        if not near:
+            raise SystemExit("Could not match the voice to the lines, not making a video")
+        p = min(near, key=lambda p: abs(sum(p) / 2 - guess) - 1.5 * (p[1] - p[0]))
+        spoken.append((begin, p[0]))
+        cuts.append(p[1] - 0.12)
+        begin = p[1]
+    last = pauses[-1][0] if pauses and pauses[-1][1] > total - 0.05 and pauses[-1][0] > begin else total
+    spoken.append((begin, last))
+    return total, cuts, spoken
 
-    start, draws = 0.0, []
-    for i, line in enumerate(topic["lines"]):
-        end = start + times[i]
-        rows = textwrap.wrap(line, 24)
-        for j, row in enumerate(rows):
-            t = OUT / f"cap{i}_{j}.txt"
-            t.write_text(row)
-            draws.append(f"drawtext=fontfile={FONT}:textfile={t}:fontsize=58:fontcolor=white:"
-                         f"box=1:boxcolor=black@0.65:boxborderw=16:x=(w-text_w)/2:y=h*0.62+{j*90}:"
-                         f"enable='between(t,{start:.2f},{end:.2f})'")
-        start = end
+
+def render(topic):
+    audio, lines = OUT / "voice.wav", topic["lines"]
+    total, cuts, spoken = timings(lines, audio)
+    print("Scene changes:", [round(c, 2) for c in cuts], "length:", round(total, 2))
     video = OUT / f"{topic['id']}.mp4"
-    run("ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(OUT / "list.txt"), "-i", str(audio),
-        "-vf", ",".join(draws), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
-        "-shortest", "-movflags", "+faststart", str(video))
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome")
+        page = browser.new_page(viewport={"width": 1080, "height": 1920})
+        page.goto((ROOT / "scenes" / "index.html").as_uri())
+        page.add_script_tag(path=ROOT / "scenes" / f"{topic['scenes']}.js")
+        page.evaluate("document.fonts.load('60px P', 'aक₹')")
+        if page.evaluate("id => sceneCount(id)", topic["scenes"]) != len(lines):
+            raise SystemExit(f"{topic['id']}: needs one scene per line, not making a video")
+        ff = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "image2pipe", "-c:v", "mjpeg",
+                               "-r", str(FPS), "-i", "-", "-i", str(audio), "-c:v", "libx264",
+                               "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                               "-t", f"{total:.3f}", "-movflags", "+faststart", str(video)],
+                              stdin=subprocess.PIPE)
+        for f in range(math.ceil(total * FPS)):
+            t = f / FPS
+            n = max(i for i, c in enumerate(cuts) if c <= t)
+            end = cuts[n + 1] if n + 1 < len(cuts) else total
+            page.evaluate("a => draw(...a)", [topic["scenes"], n, {
+                "line": lines[n], "t": t - cuts[n], "dur": end - cuts[n],
+                "s0": spoken[n][0] - cuts[n], "s1": spoken[n][1] - cuts[n]}])
+            ff.stdin.write(page.screenshot(type="jpeg", quality=93))
+        ff.stdin.close()
+        browser.close()
+        if ff.wait():
+            raise SystemExit("Could not save the video")
     return video
 
 
@@ -151,7 +160,7 @@ def make():
     OUT.mkdir(exist_ok=True)
     topic = next_topic()
     voice(topic["lines"])
-    video = render(topic, clips(topic["clips"]))
+    video = render(topic)
     run("gh", "release", "create", f"video-{topic['id']}", str(video), "--draft",
         "--title", topic["title"], "--notes", "Not posted.")
     print("Video made and saved as a draft:", topic["id"])

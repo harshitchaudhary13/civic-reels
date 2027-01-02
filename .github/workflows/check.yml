@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - run: pip install requests
+      - run: pip install requests playwright
       - run: python pipeline.py check
         env:
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
